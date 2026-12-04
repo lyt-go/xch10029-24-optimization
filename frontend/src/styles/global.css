@@ -251,3 +251,9 @@ h2 {
     max-height: 90dvh;
   }
 }
+/* 现场取证附件与缺片清单 */
+.evidence-panel { margin-top: 16px; background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; }
+.evidence-head { display: flex; justify-content: space-between; align-items: center; }
+.evidence-head h3 { margin: 0; font-size: 15px; }
+.evidence-note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.create-field select { width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 6px; padding: 8px; }

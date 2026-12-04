@@ -32,16 +32,29 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        with self.edit_many([module]):
+            yield
+
+    @contextmanager
+    def edit_many(self, modules):
+        """同一写事务覆盖多个模块，跨模块校验和写回要么全成要么全不成。
+
+        无人机影像移交要在一次办理里同时改动移交单、影像片段和现场检查
+        的采用结果；如果分别开事务，中途失败会留下“签字已落、采用结果没写回”
+        的半截状态，所以这里让多个模块共享同一个 IMMEDIATE 事务。
+        """
+        names = list(dict.fromkeys(modules))
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {name: self.read(db, name) for name in names}
+            token = self.active.set((db, records))
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield records
+                for name, rows in records.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(rows, ensure_ascii=False), name),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -58,8 +71,10 @@ class Store:
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            if module in records:
+                return records[module]
+            return self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 
@@ -111,6 +126,8 @@ class Store:
             "satellite_insar": "关联隐患点",
             "public_education": "关联隐患点",
             "duty_schedule": "关联隐患点",
+            "flight_segment": "关联隐患点",
+            "handover_slip": "关联隐患点",
         }
         chain = {}
         for module_key, fk_field in foreign_key_fields.items():
@@ -154,7 +171,40 @@ class Store:
             ("abnormal", "异常量"),
         ]:
             cards.append({"label": label, "value": sum(row[field] for row in modules)})
-        return {"cards": cards, "modules": modules}
+        evidence = self.evidence_board()
+        return {"cards": cards, "modules": modules, "evidence": evidence}
+
+    def evidence_board(self) -> dict:
+        """现场取证看板：待核片段、有效区段、缺片和待签移交单一目了然。"""
+        segments = self.rows("flight_segment")
+        slips = self.rows("handover_slip")
+        pending_segments = [
+            {
+                "片段编号": row.get("片段编号"),
+                "架次编号": row.get("架次编号"),
+                "覆盖区": row.get("覆盖区"),
+                "status": row.get("status"),
+                "资格状态": row.get("资格状态"),
+            }
+            for row in segments
+            if row.get("采用状态") != "已采用"
+        ]
+        return {
+            "segments": len(segments),
+            "adopted": sum(1 for row in segments if row.get("采用状态") == "已采用"),
+            "valid": sum(1 for row in segments if row.get("资格状态") == "有效"),
+            "pending_review": sum(
+                1 for row in segments
+                if row.get("资格状态") == "待核" and row.get("采用状态") != "已采用"
+            ),
+            "restricted": sum(
+                1 for row in segments if row.get("资格状态") == "已调低"
+            ),
+            "open_slips": sum(
+                1 for row in slips if row.get("待签号状态") == "已领"
+            ),
+            "pending_segments": pending_segments,
+        }
 
     def risk_dashboard(self) -> dict:
         """跨模块聚合的风险仪表板。

@@ -49,6 +49,129 @@ def risk_dashboard() -> dict[str, Any]:
     return store.risk_dashboard()
 
 
+@router.get("/evidence/handover/{slip_no}")
+def evidence_handover(slip_no: str) -> dict[str, Any]:
+    """现场取证移交单：按移交单号给出附件、缺片清单和签结/作废状态。
+
+    附件列表里每条都带架次与片段引用，现场人员可以据此定位关联架次，
+    再接着核查缺片（未核/资格受限/待补采）。
+    """
+    slip = next(
+        (row for row in store.rows("handover_slip") if row.get("移交单号") == slip_no),
+        None,
+    )
+    if slip is None:
+        raise HTTPException(status_code=404, detail=f"移交单 {slip_no} 不存在")
+    segments = [
+        row for row in store.rows("flight_segment")
+        if row.get("源移交单") == slip_no
+    ]
+    current = {row.get("片段编号"): row for row in segments}
+    # 附件快照保留接收当时的材料；查询时再补上当前采用结果，两者分开显示。
+    snapshot = slip.get("附件快照") or [
+        {
+            "片段编号": row.get("片段编号"),
+            "架次编号": row.get("架次编号"),
+            "覆盖区": row.get("覆盖区"),
+            "文件清单": row.get("文件清单"),
+            "采集时间": row.get("采集时间"),
+            "资格状态": row.get("资格状态"),
+            "附件引用": f"{row.get('架次编号')}#{row.get('片段编号')}",
+        }
+        for row in segments
+    ]
+    attachment = []
+    for item in snapshot:
+        row = current.get(item.get("片段编号"))
+        attachment.append({
+            **item,
+            "签收时资格状态": item.get("资格状态"),
+            "资格状态": (row or {}).get("资格状态") or item.get("资格状态"),
+            "采用状态": (row or {}).get("采用状态") or "未采用",
+            "是否实际采用": (row or {}).get("采用状态") == "已采用",
+        })
+    from app.services.evidence_rules import missing_segments
+
+    missing = missing_segments(slip)
+    return {
+        "slip": slip,
+        "attachments": attachment,
+        "supplements": slip.get("补图清单") or [],
+        "missing": missing,
+        "signed_inspection": next(
+            (
+                {"id": row["id"], "检查人": row.get("检查人"),
+                 "采用片段": row.get("采用片段"),
+                 "采用采集时间": row.get("采用采集时间"),
+                 "签结班次": row.get("签结班次")}
+                for row in store.rows("site_inspect")
+                if row.get("关联移交单") == slip_no
+                and row.get("签结状态") == "已签结"
+            ),
+            None,
+        ),
+    }
+
+
+@router.get("/evidence/handovers")
+def evidence_handovers() -> dict[str, Any]:
+    """全部现场取证移交单：缺片、待签号状态与签结结果，供现场交接班核查。"""
+    items = []
+    for slip in store.rows("handover_slip"):
+        items.append({
+            "移交单号": slip.get("移交单号"),
+            "架次编号": slip.get("架次编号"),
+            "覆盖区": slip.get("覆盖区"),
+            "接收人": slip.get("接收人"),
+            "待签号": slip.get("待签号"),
+            "待签号状态": slip.get("待签号状态"),
+            "status": slip.get("status"),
+            "检查班次": slip.get("检查班次"),
+            "签结结果": slip.get("签结结果"),
+            "缺片清单": slip.get("缺片清单"),
+            "附件快照数": len(slip.get("附件快照") or []),
+        })
+    return {"total": len(items), "items": items}
+
+
+@router.get("/evidence/inspection/{entry_id}")
+def evidence_inspection(entry_id: int) -> dict[str, Any]:
+    """现场检查的附件列表：能定位到关联架次，并区分实际采用与未核画面。"""
+    from app.services.evidence_rules import inspection_attachments
+
+    view = inspection_attachments(entry_id)
+    if view is None:
+        raise HTTPException(status_code=404, detail=f"检查记录 {entry_id} 不存在或已归档")
+    return view
+
+
+@router.get("/evidence/sortie/{sortie_no}")
+def evidence_sortie(sortie_no: str) -> dict[str, Any]:
+    """按架次汇总：同一架次下不同覆盖区的移交单和片段各自独立。"""
+    from app.services.evidence_rules import missing_segments
+
+    slips = [
+        row for row in store.rows("handover_slip")
+        if row.get("架次编号") == sortie_no
+    ]
+    segments = [
+        row for row in store.rows("flight_segment")
+        if row.get("架次编号") == sortie_no
+    ]
+    if not slips and not segments:
+        raise HTTPException(status_code=404, detail=f"架次 {sortie_no} 不存在")
+    return {
+        "sortie": sortie_no,
+        "slips": slips,
+        "segments": segments,
+        "missing": [
+            {"移交单": slip.get("移交单号"), **item}
+            for slip in slips
+            for item in missing_segments(slip)
+        ],
+    }
+
+
 @router.get("/dashboard/hazard-points")
 def hazard_points_summary() -> dict[str, Any]:
     """隐患点全局汇总：列出所有隐患点及其关联模块统计。"""
@@ -291,5 +414,6 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok is not None, message=message, entry=entry)
+    entry, message, detail = service.run_action(
+        entry_id, payload.action.strip(), payload.values, payload.remark)
+    return ActionResult(ok=entry is not None, message=message, entry=entry, detail=detail)

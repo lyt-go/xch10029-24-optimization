@@ -17,6 +17,8 @@ from app.services.expert_review import ExpertReviewService
 from app.services.engineering_treat import EngineeringTreatService
 from app.services.fund_allocate import FundAllocateService
 from app.services.drone_survey import DroneSurveyService
+from app.services.flight_segment import FlightSegmentService
+from app.services.handover_slip import HandoverSlipService
 from app.services.satellite_insar import SatelliteInsarService
 from app.services.public_education import PublicEducationService
 from app.services.duty_schedule import DutyScheduleService
@@ -37,6 +39,8 @@ SERVICES: dict[str, BaseModuleService] = {
     "engineering_treat": EngineeringTreatService(),
     "fund_allocate": FundAllocateService(),
     "drone_survey": DroneSurveyService(),
+    "flight_segment": FlightSegmentService(),
+    "handover_slip": HandoverSlipService(),
     "satellite_insar": SatelliteInsarService(),
     "public_education": PublicEducationService(),
     "duty_schedule": DutyScheduleService(),

@@ -36,6 +36,8 @@ const navItems = [
   { label: "工程治理", path: "/engineering_treat" },
   { label: "资金拨付", path: "/fund_allocate" },
   { label: "无人机巡查", path: "/drone_survey" },
+  { label: "影像片段", path: "/flight_segment" },
+  { label: "现场取证移交", path: "/handover_slip" },
   { label: "卫星InSAR", path: "/satellite_insar" },
   { label: "科普宣传", path: "/public_education" },
   { label: "值班安排", path: "/duty_schedule" },

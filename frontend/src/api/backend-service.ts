@@ -1,4 +1,4 @@
-import { request } from './client'
+import { fetchJson, request } from './client'
 import { moduleMeta } from '@/data/modules'
 import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
 
@@ -38,12 +38,23 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  values: Record<string, string> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values }),
   })
   return await response.json()
+}
+
+/** 现场取证移交单：附件、缺片清单与签结状态。 */
+export async function loadHandoverEvidence(slipNo: string): Promise<Record<string, unknown>> {
+  return await fetchJson<Record<string, unknown>>(`/api/evidence/handover/${encodeURIComponent(slipNo)}`)
+}
+
+/** 现场检查的附件列表：可定位关联架次，区分实际采用与未核画面。 */
+export async function loadInspectionEvidence(id: number): Promise<Record<string, unknown>> {
+  return await fetchJson<Record<string, unknown>>(`/api/evidence/inspection/${id}`)
 }
 
 export async function downloadEntries(
